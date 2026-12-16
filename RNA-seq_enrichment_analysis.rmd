@@ -1,10 +1,9 @@
-test
 ```{r Library load}
 library(pacman)
 if (!require("BiocManager", quietly = TRUE))
     install.packages("BiocManager")
 # BiocManager::install("DESeq2")
-p_load(data.table, rtracklayer, readr, tximport, dplyr, ggplot2, DESeq2)
+p_load(data.table, rtracklayer, readr, org.Hs.eg.db, tximport, dplyr, ggplot2, DESeq2)
 ```
 
 ### Loading data ==============================================================
@@ -51,7 +50,39 @@ dim(kallisto_matrix)
 head(kallisto_matrix)
 ```
 
-
 ```{r Fix IDs}
+ensembl <- mapIds(org.Hs.eg.db, keys = rownames(unidentified_matrix),           # Entrez -> Ensembl
+                                keytype = "ENTREZID", column = "ENSEMBL")
+keep <- !is.na(ensembl)                                                         # Genes that have Ensembl ID
+unidentified_matrix_ens <- rowsum(unidentified_matrix[keep, ], ensembl[keep])   # Sum duplicated IDs
 
+rownames(fc_matrix) <- sub("\\..*", "", rownames(fc_matrix))                    # Replace everything after . with ""
+rownames(kallisto_matrix) <- sub("\\..*", "", rownames(kallisto_matrix))
+
+fc_matrix <- rowsum(fc_matrix, rownames(fc_matrix))                             # Sum duplicated IDs
+kallisto_matrix <- rowsum(kallisto_matrix, rownames(kallisto_matrix))
+
+head(unidentified_matrix_ens)
+head(fc_matrix)
+head(kallisto_matrix)
+```
+
+```{r Combine counts}
+given_counts <- unidentified_matrix_ens
+colnames(given_counts) <- sub(" ", "", paste(colnames(given_counts), "_given"))
+fc_counts <- fc_matrix
+colnames(fc_counts) <- sub(" ", "", paste(colnames(fc_counts), "_featureCounts"))
+kallisto_counts <- kallisto_matrix
+colnames(kallisto_counts) <- sub(" ", "", paste(colnames(kallisto_counts), "_kallisto"))
+
+common <- intersect(rownames(given_counts), rownames(fc_counts))
+common <- intersect(common, rownames(kallisto_counts))
+length(common)                                                                  # How many shared genes across counts                                      
+
+all_counts <- cbind(given_counts[common, ],                                     # Combine all counts with shared genes
+                    fc_counts[common, ],
+                    kallisto_counts[common, ])
+
+dim(all_counts)
+colnames(all_counts)
 ```
