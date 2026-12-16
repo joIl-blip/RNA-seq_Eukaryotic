@@ -4,3 +4,6 @@ reference/
 results/
 .snakemake/
 raw_data_unpaired/
+enrichment_analysis/data/
+RNA-seq_enrichment_analysis.html
+

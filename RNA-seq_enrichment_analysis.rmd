@@ -1,11 +1,25 @@
 test
 ```{r}
 library(pacman)
+if (!require("BiocManager", quietly = TRUE))
+    install.packages("BiocManager")
+# BiocManager::install("DESeq2")
 p_load(data.table, tximport, dplyr, ggplot2, DESeq2)
 ```
 
 ```{r}
-unidentified_matrix <- fread("")
+unidentified_data <- fread("enrichment_analysis/data/DEG_data_lung_V2.tsv")     # Read given data
+unidentified_matrix <- as.matrix(unidentified_data[, -1])                       # Remove first column
+
+geneIDs <- unidentified_data$geneID
+rownames(unidentified_matrix) <- as.character(geneIDs)
+
+colnames(unidentified_matrix)                                                   # Sample names
+dim(unidentified_matrix) 
+head(unidentified_matrix)
+
+
+
 ```
 
 
