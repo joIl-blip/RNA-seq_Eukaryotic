@@ -62,6 +62,13 @@ rownames(kallisto_matrix) <- sub("\\..*", "", rownames(kallisto_matrix))
 fc_matrix <- rowsum(fc_matrix, rownames(fc_matrix))                             # Sum duplicated IDs
 kallisto_matrix <- rowsum(kallisto_matrix, rownames(kallisto_matrix))
 
+gsm <- c("GSM1275862", "GSM1275870", "GSM1275872", "GSM1275875")
+srr <- c("SRR1039508", "SRR1039516", "SRR1039518", "SRR1039521")
+fc_matrix <- fc_matrix[, srr]
+colnames(fc_matrix) <- gsm
+kallisto_matrix <- kallisto_matrix[, srr]
+colnames(kallisto_matrix) <- gsm
+
 head(unidentified_matrix_ens)
 head(fc_matrix)
 head(kallisto_matrix)
