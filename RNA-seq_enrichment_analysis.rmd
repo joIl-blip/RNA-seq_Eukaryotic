@@ -1,12 +1,23 @@
+---
+title: "RNA-Seq enrichment analysis"
+output:
+  html_document:
+    toc: true
+---
+
+<style>
+.main-container { max-width: 95% !important; width: 95% !important; }
+</style>
+
 ```{r Library load}
 library(pacman)
 if (!require("BiocManager", quietly = TRUE))
     install.packages("BiocManager")
 # BiocManager::install("DESeq2")
-p_load(data.table, rtracklayer, readr, org.Hs.eg.db, tximport, dplyr, ggplot2, DESeq2)
+p_load(data.table, rtracklayer, readr, org.Hs.eg.db, tximport, dplyr, ggplot2, DESeq2, pheatmap)
 ```
 
-### Loading data ==============================================================
+### Data integration ==========================================================
 ```{r Data integration}
 # 1. Given data ---------------------------------------------------------------
 unidentified_data <- fread("enrichment_analysis/data/DEG_data_lung_V2.tsv")     # Read given data
@@ -17,7 +28,7 @@ rownames(unidentified_matrix) <- as.character(geneIDs)
 
 colnames(unidentified_matrix)                                                   # Sample names
 dim(unidentified_matrix) 
-head(unidentified_matrix)
+# head(unidentified_matrix)
 
 # 2. featureCounts data -------------------------------------------------------
 fc_data <- fread("results/05_featureCounts/counts.txt", skip = 1)               # Read featureCounts (first line is a comment)
@@ -29,7 +40,7 @@ rownames(fc_matrix) <- as.character(fc_geneIDs)
 colnames(fc_matrix) <- sub(".bam", "", basename(colnames(fc_matrix)))           # BAM path -> SRR ID
 colnames(fc_matrix)                                                             # Sample names
 dim(fc_matrix)
-head(fc_matrix)
+# head(fc_matrix)
 
 # 3. Kallisto data ------------------------------------------------------------
 
@@ -47,7 +58,7 @@ kallisto_matrix <- round(txi$counts)                                            
 
 colnames(kallisto_matrix)                                                       # Sample names
 dim(kallisto_matrix)
-head(kallisto_matrix)
+# head(kallisto_matrix)
 ```
 
 ```{r Fix IDs}
@@ -69,27 +80,118 @@ colnames(fc_matrix) <- gsm
 kallisto_matrix <- kallisto_matrix[, srr]
 colnames(kallisto_matrix) <- gsm
 
-head(unidentified_matrix_ens)
-head(fc_matrix)
-head(kallisto_matrix)
+# head(unidentified_matrix_ens)
+# head(fc_matrix)
+# head(kallisto_matrix)
 ```
 
 ```{r Combine counts}
 given_counts <- unidentified_matrix_ens
-colnames(given_counts) <- sub(" ", "", paste(colnames(given_counts), "_given"))
+colnames(given_counts) <- paste0(colnames(given_counts), "_given")
 fc_counts <- fc_matrix
-colnames(fc_counts) <- sub(" ", "", paste(colnames(fc_counts), "_featureCounts"))
+colnames(fc_counts) <- paste0(colnames(fc_counts), "_featureCounts")
 kallisto_counts <- kallisto_matrix
-colnames(kallisto_counts) <- sub(" ", "", paste(colnames(kallisto_counts), "_kallisto"))
+colnames(kallisto_counts) <- paste0(colnames(kallisto_counts), "_kallisto")
 
 common <- intersect(rownames(given_counts), rownames(fc_counts))
 common <- intersect(common, rownames(kallisto_counts))
 length(common)                                                                  # How many shared genes across counts                                      
 
-all_counts <- cbind(given_counts[common, ],                                     # Combine all counts with shared genes
+counts <- cbind(given_counts[common, ],                                         # Combine all counts with shared genes
                     fc_counts[common, ],
                     kallisto_counts[common, ])
 
-dim(all_counts)
-colnames(all_counts)
+dim(counts)
+colnames(counts)
+head(counts)
 ```
+
+```{r Sample Info}
+sampleinfo <- fread("enrichment_analysis/data/sample_info.tsv")
+setnames(sampleinfo, c("GSM", "SampleName", "Status"),
+                     c("gsm", "Patient", "Treatment"))
+
+sampleinfo$SampleName <- paste0(sampleinfo$gsm, "_", sampleinfo$Method)
+sampleinfo <- sampleinfo[match(colnames(counts), SampleName)]
+all(sampleinfo$SampleName == colnames(counts))
+```
+
+### Exploratory analysis ======================================================
+```{r Deseq dataset}
+dds <- DESeqDataSetFromMatrix(countData = counts,
+                              colData   = sampleinfo,
+                              design    = ~ Treatment)
+dds
+colData(dds)
+head(counts(dds))
+```
+
+```{r Library size}
+LibrarySize <- colSums(counts(dds)) %>%
+  as.data.table(., keep.rownames = TRUE) %>%
+  setnames(., c("samples", "librarySize"))
+LibrarySize <- merge(LibrarySize, sampleinfo[, .(SampleName, Method)],
+                     by.x = "samples", by.y = "SampleName")
+ggplot(LibrarySize, aes(samples, librarySize, fill = Method)) +
+  geom_col() +
+  coord_flip() +
+  theme_bw() +
+  labs(title = "Library size", x = NULL, y = "Total counts")
+
+biggest_ID  <- LibrarySize[which.max(librarySize), samples]
+smallest_ID <- LibrarySize[which.min(librarySize), samples]
+```
+
+The **biggest** sample - `r biggest_ID`, **smallest** sample - `r smallest_ID`. featureCounts has the smallest library out of all 3. featureCounts counts only reads assigned to one gene, while kallisto shares reads across multiple transcripts.
+
+```{r Expressed genes}
+Expressed <- data.table(SampleName = colnames(counts),
+                        expressed  = colSums(counts > 0))
+Expressed <- merge(Expressed, sampleinfo[, .(SampleName, Method)], by = "SampleName")
+
+ggplot(Expressed, aes(SampleName, expressed, fill = Method)) +
+  geom_col() +
+  coord_flip() +
+  theme_bw() +
+  labs(title = "Expressed genes",
+       x = NULL, y = "Number of expressed genes")
+```
+
+The number of expressed genes is consistent across different methods. featureCounts has the least amount of expressed genes, while kallisto and given have very similar amounts.
+
+```{r Correlation}
+vsd <- vst(dds)                                                                 # Normalization
+vsd_cor <- cor(assay(vsd))                                                      # Correlation
+ 
+annot <- as.data.frame(sampleinfo[, .(Treatment, Patient, Method)])
+rownames(annot) <- sampleinfo$SampleName
+pheatmap(vsd_cor, annotation_col = annot, fontsize_col = 6, fontsize_row = 6,)
+```
+
+```{r PCA}
+plotPCA(vsd, intgroup = "Method")
+plotPCA(vsd, intgroup = "Treatment")
+
+dds_given <- dds[, dds$Method == "given"]
+vsd_given <- vst(dds_given)
+plotPCA(vsd_given, intgroup = "Treatment")
+```
+
+
+**Interpret your results by addressing the following questions:**
+
+- **How do the samples cluster? Which factors appear to explain the largest differences between samples?**
+
+The samples cluster by method which they were acquired (given matrix, kallisto or featureCounts). The same samples measured by treatment did not cluster any differently from the method cluster. Only when doing PCA on given 16 samples, do they cluster almost by treatment.
+
+- **What proportion of variance is explained by PC1 and PC2?**
+
+PC1 explains 82% and PC2 explains 10% of the variance, 92% together.
+
+- **Are there any potential outliers? How do different quantification methods affect the results?**
+
+When doing PCA on all of the samples, there appears to be no outliers. When doing PCA only on the 16 given samples, then there are some abnormalities. The Alb and Alb_Dex samples (top of graph) appear to not be in place. The Alb sample is on the Dex side and the Alb_Dex on the untreated side.
+
+- **What can you conclude about the quality and consistency of the data?**
+
+The samples with each method look very similar (no outliers in clusters). Library size and expressed genes look consistent. When looking only at given data PCA, there seems to be an abnormality. Possible sample mislabeling.
